@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>台北 101 跨年煙火秀</title>
+    
+    <!-- PWA 設定 -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="icon.png">
+
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Tone.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(to bottom, #020408 0%, #0a1525 60%, #000000 100%);
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+        }
+        
+        /* UI 控制區塊 */
+        .ui-controls {
+            position: fixed;
+            top: env(safe-area-inset-top, 20px);
+            left: 20px;
+            z-index: 40;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            transition: opacity 0.5s ease;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .ui-controls.visible {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .ctrl-btn {
+            transition: all 0.2s ease;
+            backdrop-filter: blur(8px);
+            cursor: pointer;
+            touch-action: manipulation;
+            width: 140px;
+            text-align: center;
+            border-radius: 9999px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            font-weight: 600;
+            background-color: rgba(255, 255, 255, 0.15);
+            padding: 0.6rem 1rem;
+            font-size: 0.9rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.2);
+            text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+        }
+        .ctrl-btn:active { transform: scale(0.95); }
+        
+        #autoFireBtn.mode-slow {
+            background-color: rgba(59, 130, 246, 0.6); 
+            border-color: #60a5fa;
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.4);
+        }
+        #autoFireBtn.mode-fast {
+            background-color: rgba(34, 197, 94, 0.6); 
+            border-color: #4ade80;
+            box-shadow: 0 0 15px rgba(34, 197, 94, 0.4);
+        }
+        #musicBtn.mode-1 {
+            background-color: rgba(168, 85, 247, 0.6); 
+            border-color: #c084fc;
+        }
+        #musicBtn.mode-2 {
+            background-color: rgba(245, 158, 11, 0.6); 
+            border-color: #fbbf24;
+        }
+
+        /* 開場畫面 */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+        .gradient-text {
+            background: linear-gradient(to right, #fcd34d, #f87171, #fcd34d);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            background-size: 200% auto;
+            animation: shine 5s linear infinite;
+        }
+        @keyframes shine { to { background-position: 200% center; } }
+        .fade-out {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.8s ease-out;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen">
+
+    <div id="introOverlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm transition-opacity duration-700">
+        <div class="glass-panel p-8 rounded-2xl max-w-md w-full text-center space-y-6 transform transition-all duration-500 scale-100">
+            <h1 class="text-4xl md:text-5xl font-extrabold tracking-tight gradient-text pb-2">
+                台北 101 煙火秀
+            </h1>
+            <div class="space-y-4 text-gray-200 text-sm md:text-base font-light tracking-wide leading-relaxed">
+                <p>極致視覺饗宴 • 沉浸式音效<br>安裝至主畫面以獲得最佳體驗</p>
+                <div class="flex justify-center space-x-6 py-2 opacity-80 text-xs">
+                    <div class="flex flex-col items-center"><span>👆 觸控發射</span></div>
+                    <div class="flex flex-col items-center"><span>🔄 自動模式</span></div>
+                    <div class="flex flex-col items-center"><span>🎵 背景音樂</span></div>
+                </div>
+            </div>
+            <button id="startBtn" class="group relative px-8 py-3 w-full rounded-full bg-gradient-to-r from-yellow-500 to-red-500 text-white font-bold text-lg shadow-lg hover:shadow-orange-500/50 transition-all duration-300 hover:scale-[1.02] active:scale-95">
+                開始體驗
+            </button>
+        </div>
+    </div>
+
+    <div id="uiControls" class="ui-controls">
+        <button id="autoFireBtn" class="ctrl-btn">自動釋放: OFF</button>
+        <button id="musicBtn" class="ctrl-btn">背景音樂: OFF</button>
+    </div>
+
+    <canvas id="fireworksCanvas"></canvas>
+
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .catch(err => console.log('SW failed', err));
+            });
+        }
+
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        const autoFireBtn = document.getElementById('autoFireBtn');
+        const musicBtn = document.getElementById('musicBtn');
+        const introOverlay = document.getElementById('introOverlay');
+        const startBtn = document.getElementById('startBtn');
+        const uiControls = document.getElementById('uiControls');
+
+        let isGameStarted = false;
+        let fireworks = [];
+        let particles = [];
+        let gravity = 0.98; 
+        const fireworkTrailLength = 8; 
+        const GROUND_PERCENTAGE = 0.15; 
+
+        let lastLaunchTime = 0;
+        const MIN_LAUNCH_INTERVAL = 200; 
+
+        const MODE_OFF = 0;
+        const MODE_SLOW = 1;
+        const MODE_FAST = 2;
+        let autoFireState = MODE_OFF;
+        let autoFireTimeout = null;
+
+        const MUSIC_OFF = 0;
+        const MUSIC_MODE_1 = 1; 
+        const MUSIC_MODE_2 = 2; 
+        let musicState = MUSIC_OFF;
+
+        let fireworkCount = 0;
+        let superFireworkTarget = randomInt(10, 20); 
+        let screenFlashOpacity = 0; 
+
+        let isAudioInitialized = false;
+        
+        // --- 音效 ---
+        const noiseExplosion = new Tone.NoiseSynth({
+            noise: { type: "pink" },
+            envelope: { attack: 0.001, decay: 0.4, sustain: 0, release: 0.1 },
+            volume: -8 
+        }).toDestination();
+
+        const superExplosion = new Tone.NoiseSynth({
+            noise: { type: "brown" }, 
+            envelope: { attack: 0.001, decay: 1.5, sustain: 0, release: 0.5 },
+            volume: -2 
+        }).toDestination();
+
+        const bgmPad = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: "triangle" },
+            envelope: { attack: 2, decay: 1, sustain: 0.5, release: 3 },
+            volume: -18
+        }).toDestination();
+        
+        const bgmPluck = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: "square" },
+            envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.1 },
+            volume: -22
+        }).toDestination();
+
+        function initializeAudio() {
+            if (isAudioInitialized) return;
+            try {
+                Tone.start(); 
+                isAudioInitialized = true;
+            } catch (e) { console.error("Audio init failed", e); }
+        }
+
+        function updateMusic() {
+            if (!isAudioInitialized) return;
+            Tone.Transport.stop();
+            Tone.Transport.cancel(); 
+
+            if (musicState === MUSIC_OFF) {
+                musicBtn.textContent = "背景音樂: OFF";
+                musicBtn.className = "ctrl-btn"; 
+            } else if (musicState === MUSIC_MODE_1) {
+                musicBtn.textContent = "背景音樂: 星空";
+                musicBtn.className = "ctrl-btn mode-1";
+                const chords = [["C4", "E4", "G4", "B4"], ["F3", "A3", "C4", "E4"], ["A3", "C4", "E4", "G4"], ["G3", "B3", "D4", "F#4"]];
+                let idx = 0;
+                new Tone.Loop(time => {
+                    bgmPad.triggerAttackRelease(chords[idx], "4n", time);
+                    idx = (idx + 1) % chords.length;
+                }, "1n").start(0);
+                Tone.Transport.bpm.value = 60; 
+                Tone.Transport.start();
+            } else if (musicState === MUSIC_MODE_2) {
+                musicBtn.textContent = "背景音樂: 慶典";
+                musicBtn.className = "ctrl-btn mode-2";
+                const pattern = new Tone.Pattern((time, note) => {
+                    bgmPluck.triggerAttackRelease(note, "16n", time);
+                }, ["C4", "E4", "G4", "C5", "G4", "E4"], "upDown");
+                pattern.interval = "8n";
+                pattern.start(0);
+                new Tone.Loop(time => { bgmPad.triggerAttackRelease(["C3", "G3"], "2n", time); }, "2n").start(0);
+                Tone.Transport.bpm.value = 120; 
+                Tone.Transport.start();
+            }
+        }
+
+        function toggleMusic() {
+            musicState = (musicState + 1) % 3; 
+            updateMusic();
+        }
+
+        function playLaunchSound() {} // 移除發射聲
+
+        function playExplosionSound(type = 'normal') {
+            if (!isAudioInitialized) return;
+            if (type === 'super') {
+                superExplosion.triggerAttackRelease("1n", Tone.now()); 
+            } else {
+                noiseExplosion.triggerAttackRelease("8n", Tone.now());
+            }
+        }
+
+        function startGame() {
+            if (isGameStarted) return;
+            initializeAudio();
+            
+            introOverlay.classList.add('fade-out');
+            uiControls.classList.add('visible');
+            isGameStarted = true;
+
+            musicState = MUSIC_MODE_1;
+            updateMusic();
+
+            setTimeout(() => {
+                introOverlay.style.display = 'none';
+            }, 800);
+        }
+
+        function random(min, max) { return Math.random() * (max - min) + min; }
+        function randomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+        function calculateDistance(p1x, p1y, p2x, p2y) {
+            let xDistance = p1x - p2x;
+            let yDistance = p1y - p2y;
+            return Math.sqrt(Math.pow(xDistance, 2) + Math.pow(yDistance, 2));
+        }
+
+        const COLOR_PALETTE = [
+            'hsl(0, 100%, 50%)', 'hsl(120, 100%, 50%)', 'hsl(240, 100%, 50%)',
+            'hsl(60, 100%, 50%)', 'hsl(300, 100%, 50%)', 'hsl(180, 100%, 50%)',
+            'hsl(30, 100%, 50%)', 'hsl(270, 100%, 50%)'
+        ];
+        let lastColorIndex = -1;
+        function selectDistinctColor() {
+            let newIndex;
+            do { newIndex = randomInt(0, COLOR_PALETTE.length - 1); } while (newIndex === lastColorIndex);
+            lastColorIndex = newIndex;
+            const hue = COLOR_PALETTE[newIndex].match(/\d+/)[0];
+            return `hsl(${(parseInt(hue) + randomInt(-20, 20)) % 360}, 100%, 50%)`;
+        }
+
+        let stars = [], taipei101 = null, buildings = [];
+        function initScenery() {
+            stars = [];
+            for (let i = 0; i < 150; i++) {
+                stars.push({
+                    x: random(0, canvas.width), y: random(0, canvas.height * 0.8),
+                    radius: random(0.5, 1.5), baseAlpha: random(0.3, 0.8),
+                    twinkleSpeed: random(0.02, 0.05), twinkleOffset: random(0, Math.PI * 2)
+                });
+            }
+            
+            const groundY = canvas.height * (1 - GROUND_PERCENTAGE);
+            const b101Width = Math.min(canvas.width * 0.12, 120); 
+            const b101Height = Math.min(canvas.height * 0.55, 600); 
+            
+            taipei101 = {
+                x: (canvas.width - b101Width) / 2,
+                y: groundY - b101Height,
+                w: b101Width,
+                h: b101Height
+            };
+
+            buildings = [];
+            generateBuildings(-50, taipei101.x - 10, groundY);
+            generateBuildings(taipei101.x + taipei101.w + 10, canvas.width + 50, groundY);
+        }
+
+        function generateBuildings(startX, endX, groundY) {
+            let currentX = startX;
+            while (currentX < endX) {
+                const width = random(30, 80);
+                if (currentX + width > endX) break;
+                const height = random(canvas.height * 0.1, canvas.height * 0.35);
+                const y = groundY - height;
+                let windows = [];
+                const rows = Math.floor(height / 12);
+                const cols = Math.floor(width / 10);
+                for(let r = 0; r < rows; r++) {
+                    for(let c = 0; c < cols; c++) {
+                        if(Math.random() > 0.6) {
+                            windows.push({
+                                x: currentX + c * 10 + 2,
+                                y: y + r * 12 + 2,
+                                w: 4, h: 6,
+                                c: Math.random() > 0.9 ? '#fff' : '#fbbf24'
+                            });
+                        }
+                    }
+                }
+                buildings.push({x: currentX, y, w: width, h: height, wins: windows});
+                currentX += width + random(-5, 2);
+            }
+        }
+
+        function drawScenery() {
+            const time = Date.now() * 0.002;
+            ctx.fillStyle = 'white';
+            stars.forEach(s => {
+                const a = s.baseAlpha + (Math.sin(time * s.twinkleSpeed + s.twinkleOffset) * 0.2);
+                ctx.globalAlpha = Math.max(0, Math.min(1, a));
+                ctx.beginPath(); ctx.arc(s.x, s.y, s.radius, 0, Math.PI*2); ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            const gy = canvas.height * (1 - GROUND_PERCENTAGE);
+            const grad = ctx.createLinearGradient(0, gy, 0, canvas.height);
+            grad.addColorStop(0, '#1a1a1a'); grad.addColorStop(1, '#000000');
+            ctx.fillStyle = grad; ctx.fillRect(0, gy, canvas.width, canvas.height * GROUND_PERCENTAGE);
+
+            buildings.forEach(b => {
+                ctx.fillStyle = '#0a0a0a'; ctx.fillRect(b.x, b.y, b.w, b.h);
+                ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.strokeRect(b.x, b.y, b.w, b.h);
+                b.wins.forEach(w => {
+                    ctx.fillStyle = w.c;
+                    if(Math.random() > 0.0005) ctx.fillRect(w.x, w.y, w.w, w.h);
+                });
+            });
+
+            if (taipei101) {
+                const {x, y, w, h} = taipei101;
+                const segmentH = h / 9; 
+                ctx.fillStyle = '#2d3748'; 
+                ctx.beginPath();
+                ctx.moveTo(x + w * 0.45, y);
+                ctx.lineTo(x + w * 0.55, y);
+                ctx.lineTo(x + w * 0.55, y + segmentH);
+                ctx.lineTo(x + w * 0.45, y + segmentH);
+                ctx.fill();
+                ctx.beginPath(); ctx.strokeStyle = '#718096'; ctx.lineWidth = 2;
+                ctx.moveTo(x + w/2, y); ctx.lineTo(x + w/2, y - 30); ctx.stroke();
+
+                for(let i=1; i<=8; i++) {
+                    const segY = y + i * segmentH;
+                    const topW = w * 1.15; const botW = w * 0.85; const segX = x + (w - topW)/2;
+                    const segGrad = ctx.createLinearGradient(segX, segY, segX, segY + segmentH);
+                    segGrad.addColorStop(0, '#2c5282'); segGrad.addColorStop(1, '#1a202c');
+                    ctx.fillStyle = segGrad;
+                    ctx.beginPath(); ctx.moveTo(segX, segY); ctx.lineTo(segX + topW, segY);
+                    ctx.lineTo(segX + topW - (topW-botW)/2, segY + segmentH);
+                    ctx.lineTo(segX + (topW-botW)/2, segY + segmentH);
+                    ctx.closePath(); ctx.fill();
+                    ctx.strokeStyle = '#4299e1'; ctx.lineWidth = 1; ctx.stroke();
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.fillRect(segX + 5, segY + 5, 4, 4); ctx.fillRect(segX + topW - 9, segY + 5, 4, 4);
+                }
+            }
+
+            if (screenFlashOpacity > 0) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${screenFlashOpacity})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                screenFlashOpacity -= 0.04;
+            }
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            initScenery(); 
+        }
+        window.addEventListener('resize', resize);
+
+        class Particle {
+            constructor(x, y, color, speed, angle, hue, decay, isSuper = false) {
+                this.x = x; this.y = y;
+                this.baseHue = hue; this.color = color;
+                this.speed = speed; this.angle = angle;
+                this.friction = random(0.92, 0.95);
+                this.alpha = 1;
+                this.isSuper = isSuper;
+                this.decay = decay || random(0.01, 0.025);
+                if(isSuper) this.decay = random(0.008, 0.012);
+                this.coordinates = [];
+                this.coordinateCount = isSuper ? 4 : randomInt(3, 6); 
+                while(this.coordinateCount--) this.coordinates.push([x, y]);
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.hueShift = random(-10, 10);
+                if(isSuper) this.targetHue = randomInt(0, 360);
+            }
+
+            update() {
+                this.coordinates.pop();
+                this.coordinates.unshift([this.x, this.y]);
+                this.vx *= this.friction;
+                this.vy *= this.friction;
+                this.vy += this.isSuper ? 0.08 : gravity / 50;
+                this.x += this.vx; this.y += this.vy;
+                this.alpha -= this.decay;
+                if (this.isSuper) {
+                    const progress = Math.max(0, 1 - this.alpha); 
+                    const sat = Math.min(100, progress * 300); 
+                    const lig = Math.max(50, 100 - (progress * 150));
+                    this.color = `hsla(${this.baseHue}, ${sat}%, ${lig}%, ${this.alpha})`;
+                } else if (this.baseHue !== undefined && this.color !== 'white') {
+                    this.baseHue += this.hueShift * 0.1;
+                    this.color = `hsla(${this.baseHue}, 100%, 50%, ${this.alpha})`;
+                }
+                return this.alpha <= this.decay;
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.lineWidth = this.isSuper ? random(2.5, 5) : random(1, 3);
+                ctx.strokeStyle = this.color;
+                ctx.globalAlpha = this.alpha;
+                ctx.moveTo(this.coordinates[this.coordinates.length-1][0], this.coordinates[this.coordinates.length-1][1]);
+                ctx.lineTo(this.x, this.y);
+                ctx.stroke();
+            }
+        }
+
+        class Firework {
+            constructor(sx, sy, tx, ty, depth=0, parentHue=null, isSuper=false) {
+                this.x = sx; this.y = sy;
+                this.sx = sx; this.sy = sy;
+                this.tx = tx; this.ty = ty;
+                this.depth = depth;
+                this.isSuper = isSuper;
+                
+                this.distToTarget = calculateDistance(sx, sy, tx, ty);
+                this.distTraveled = 0;
+                this.coordinates = [];
+                for(let i=0; i<fireworkTrailLength; i++) this.coordinates.push([sx, sy]);
+
